@@ -9,9 +9,10 @@ using Microsoft.Extensions.Options;
 using Photino.NET;
 using System;
 using System.IO;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
-using System.Threading;
 using System.Threading.Channels;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Photino.Blazor
@@ -19,7 +20,11 @@ namespace Photino.Blazor
     public class PhotinoWebViewManager : WebViewManager
     {
         private readonly PhotinoWindow _window;
-        private readonly Channel<string> _channel;
+        private readonly Channel<(ulong Document, string Message)> _channel;
+        private readonly Uri _appBaseUri;
+        private ulong _document;
+        private readonly Task _messagePump;
+        private readonly EventHandler<string> _messageHandler;
 
         // On Windows, we can't use a custom scheme to host the initial HTML,
         // because webview2 won't let you do top-level navigation to such a URL.
@@ -37,50 +42,79 @@ namespace Photino.Blazor
         {
             _window = window ?? throw new ArgumentNullException(nameof(window));
 
-            // Create a scheduler that uses one threads.
-            var sts = new Utils.SynchronousTaskScheduler();
+            _appBaseUri = config.Value.AppBaseUri;
 
-            _window.WebMessageReceived += (sender, message) =>
+            _messageHandler = (_, message) =>
             {
-                // On some platforms, we need to move off the browser UI thread
-                Task.Factory.StartNew(message =>
+                var source = Marshal.PtrToStringUTF8(Photino_GetCurrentWebMessageSource_v1());
+                if (IsApplicationOrigin(_appBaseUri, source))
                 {
-                    // TODO: Fix this. Photino should ideally tell us the URL that the message comes from so we
-                    // know whether to trust it. Currently it's hardcoded to trust messages from any source, including
-                    // if the webview is somehow navigated to an external URL.
-                    var messageOriginUrl = new Uri(AppBaseUri);
-
-                    MessageReceived(messageOriginUrl, (string)message!);
-                }, message, CancellationToken.None, TaskCreationOptions.DenyChildAttach, sts);
+                    if (OperatingSystem.IsWindows())
+                        Volatile.Write(ref _document, Photino_GetDocumentId_win32_v1(_window.WindowHandle));
+                    MessageReceived(_appBaseUri, message);
+                }
             };
 
             //Create channel and start reader
-            _channel = Channel.CreateUnbounded<string>(new UnboundedChannelOptions() { SingleReader = true, SingleWriter = false, AllowSynchronousContinuations = false });
-            Task.Run(messagePump);
+            _channel = Channel.CreateUnbounded<(ulong Document, string Message)>(new UnboundedChannelOptions() { SingleReader = true, SingleWriter = false, AllowSynchronousContinuations = false });
+            _messagePump = Task.Run(PumpMessagesAsync);
+            _window.WebMessageReceived += _messageHandler;
+        }
+
+        internal static bool IsApplicationOrigin(Uri appBase, string source) =>
+            Uri.TryCreate(source, UriKind.Absolute, out var uri)
+            && uri.Host.Length > 0 && uri.Scheme == appBase.Scheme
+            && uri.IdnHost == appBase.IdnHost && uri.Port == appBase.Port;
+
+        [DllImport("Photino.Native", CallingConvention = CallingConvention.Cdecl)]
+        private static extern IntPtr Photino_GetCurrentWebMessageSource_v1();
+
+        [DllImport("Photino.Native", CallingConvention = CallingConvention.Cdecl)]
+        private static extern ulong Photino_GetDocumentId_win32_v1(IntPtr hwnd);
+
+        [DllImport("Photino.Native", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern void Photino_SendDocumentMessage_win32_v1(IntPtr hwnd, ulong document, [MarshalAs(UnmanagedType.LPUTF8Str)] string message);
+
+        internal static void RequireMessageSourceSupport()
+        {
+            try
+            {
+                Photino_GetCurrentWebMessageSource_v1();
+                if (OperatingSystem.IsWindows()) Photino_GetDocumentId_win32_v1(IntPtr.Zero);
+            }
+            catch (EntryPointNotFoundException ex)
+            {
+                throw new NotSupportedException("Photino.Blazor requires a Photino.Native build with verified web message sources (v1).", ex);
+            }
         }
 
         public Stream HandleWebRequest(object sender, string schema, string url, out string contentType)
         {
-            // It would be better if we were told whether or not this is a navigation request, but
-            // since we're not, guess.
-            var localPath = (new Uri(url)).LocalPath;
-            var hasFileExtension = localPath.LastIndexOf('.') > localPath.LastIndexOf('/');
-
-            //Remove parameters before attempting to retrieve the file. For example: http://localhost/_content/Blazorise/button.js?v=1.0.7.0
-            if (url.Contains('?')) url = url.Substring(0, url.IndexOf('?'));
-
-            if (url.StartsWith(AppBaseUri, StringComparison.Ordinal)
-                && TryGetResponseContent(url, !hasFileExtension, out var statusCode, out var statusMessage,
-                    out var content, out var headers))
+            if (TryGetWebResource(url, out _, out var content, out var headers))
             {
                 headers.TryGetValue("Content-Type", out contentType);
                 return content;
             }
-            else
+
+            contentType = null;
+            return null;
+        }
+
+        internal bool TryGetWebResource(string url, out int statusCode, out Stream content,
+            out IDictionary<string, string> headers)
+        {
+            if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && _appBaseUri.IsBaseOf(uri))
             {
-                contentType = default;
-                return null;
+                var path = uri.LocalPath;
+                var hasFileExtension = path.LastIndexOf('.') > path.LastIndexOf('/');
+                return TryGetResponseContent(uri.GetLeftPart(UriPartial.Path), !hasFileExtension,
+                    out statusCode, out _, out content, out headers);
             }
+
+            statusCode = 0;
+            content = null;
+            headers = null;
+            return false;
         }
 
         protected override void NavigateCore(Uri absoluteUri)
@@ -90,31 +124,49 @@ namespace Photino.Blazor
 
         protected override void SendMessage(string message)
         {
-            while (!_channel.Writer.TryWrite(message))
-                Thread.Sleep(200);
+            if (!_channel.Writer.TryWrite((Volatile.Read(ref _document), message)))
+                throw new ObjectDisposedException(nameof(PhotinoWebViewManager));
         }
 
-        async Task messagePump()
+        private async Task PumpMessagesAsync()
         {
-            var reader = _channel.Reader;
             try
             {
-                while (true)
+                await foreach (var message in _channel.Reader.ReadAllAsync())
                 {
-                    var message = await reader.ReadAsync();
-                    _window.SendWebMessage(message);
+                    if (OperatingSystem.IsWindows())
+                        _window.Invoke(() => Photino_SendDocumentMessage_win32_v1(_window.WindowHandle, message.Document, message.Message));
+                    else
+                        _window.SendWebMessage(message.Message);
                 }
             }
-            catch (ChannelClosedException) { }
+            catch (ObjectDisposedException) when (OperatingSystem.IsWindows())
+            {
+                // The native window closed while a send was waiting for its UI thread.
+            }
+            finally
+            {
+                _channel.Writer.TryComplete();
+            }
         }
 
-        protected override ValueTask DisposeAsyncCore()
+        internal void CompleteMessages()
         {
-            //complete channel
-            try { _channel.Writer.Complete(); } catch { }
+            _window.WebMessageReceived -= _messageHandler;
+            _channel.Writer.TryComplete();
+        }
 
-            //continue disposing
-            return base.DisposeAsyncCore();
+        protected override async ValueTask DisposeAsyncCore()
+        {
+            CompleteMessages();
+            try
+            {
+                await _messagePump.ConfigureAwait(false);
+            }
+            finally
+            {
+                await base.DisposeAsyncCore().ConfigureAwait(false);
+            }
         }
     }
 }

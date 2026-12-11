@@ -1,13 +1,14 @@
-﻿<Project Sdk="Microsoft.NET.Sdk.Razor">
+<Project Sdk="Microsoft.NET.Sdk.Razor">
 	
 	<PropertyGroup>
 		<OutputType>WinExe</OutputType>
 		<TargetFramework>net8.0</TargetFramework>
+		<RuntimeFrameworkVersion>8.0.34</RuntimeFrameworkVersion>
 		<ApplicationIcon>favicon.ico</ApplicationIcon>
 		<IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
 		<ErrorOnDuplicatePublishOutputFiles>false</ErrorOnDuplicatePublishOutputFiles>
 		<PublishAot>true</PublishAot>
-		<PublishTrimmed>False</PublishTrimmed>
+		<JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
 	</PropertyGroup>
 	
 	<PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|AnyCPU'">
@@ -21,7 +22,6 @@
 	<ItemGroup Condition="$(RuntimeIdentifier.StartsWith('win'))">
 		<RdXmlFile Include="rd.xml" />
 		<RdXmlFile Include="Microsoft.AspNetCore.Components.Web.rd.xml" />
-		<IlcArg Include="--nometadatablocking" />
 	</ItemGroup>
 
 	<ItemGroup>

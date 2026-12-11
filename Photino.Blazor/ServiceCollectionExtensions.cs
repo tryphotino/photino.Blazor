@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Options;
 using Photino.NET;
 
 namespace Photino.Blazor
@@ -24,8 +25,9 @@ namespace Photino.Blazor
             return services
                 .AddScoped(sp =>
                 {
-                    var handler = sp.GetService<PhotinoHttpHandler>();
-                    return new HttpClient(handler) { BaseAddress = new Uri(PhotinoWebViewManager.AppBaseUri) };
+                    var handler = sp.GetRequiredService<PhotinoHttpHandler>();
+                    var config = sp.GetRequiredService<IOptions<PhotinoBlazorAppConfiguration>>().Value;
+                    return new HttpClient(handler, disposeHandler: false) { BaseAddress = config.AppBaseUri };
                 })
                 .AddSingleton(sp =>
                 {

@@ -12,6 +12,8 @@
 		<PackageProjectUrl>https://github.com/tryphotino/photino.Blazor</PackageProjectUrl>
 		<RepositoryUrl>https://github.com/tryphotino/photino.Blazor</RepositoryUrl>
 		<TargetFrameworks>net8.0;net9.0</TargetFrameworks>
+		<PhotinoNetVersion Condition="'$(PhotinoNetVersion)' == ''">4.1.0</PhotinoNetVersion>
+		<PhotinoNativeVersion Condition="'$(PhotinoNativeVersion)' == ''">4.1.0</PhotinoNativeVersion>
 		<Title>Photino.blazor</Title>
 		<PackageIcon>photino.png</PackageIcon>
 		<OutputType>Library</OutputType>
@@ -24,6 +26,7 @@
 	</Target>
 
 	<ItemGroup>
+		<InternalsVisibleTo Include="Photino.Blazor.Tests" />
 		<None Remove="Photino.Blazor.nuspec" />
 	</ItemGroup>
 
@@ -45,7 +48,8 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<PackageReference Include="Photino.NET" Version="4.0.16" />
+		<PackageReference Include="Photino.NET" Version="$(PhotinoNetVersion)" />
+		<PackageReference Include="Photino.Native" Version="$(PhotinoNativeVersion)" />
 	</ItemGroup>
 
 </Project>

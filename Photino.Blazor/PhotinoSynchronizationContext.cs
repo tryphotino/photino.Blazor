@@ -2,7 +2,6 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
-using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Photino.NET;
@@ -37,9 +36,6 @@ namespace Photino.Blazor
         };
 
         private readonly PhotinoWindow _window;
-        private readonly int _uiThreadId;
-        private readonly MethodInfo _invokeMethodInfo;
-
         public PhotinoSynchronizationContext(PhotinoWindow window)
             : this(window, new State())
         {
@@ -50,11 +46,6 @@ namespace Photino.Blazor
             _state = state;
 
             _window = window ?? throw new ArgumentNullException(nameof(window));
-
-            _uiThreadId = (int)typeof(PhotinoWindow).GetField("_managedThreadId", BindingFlags.NonPublic | BindingFlags.Instance)!
-                .GetValue(_window)!;
-
-            _invokeMethodInfo = typeof(PhotinoWindow).GetMethod("Invoke", BindingFlags.Public | BindingFlags.Instance)!;
         }
 
         private readonly State _state;
@@ -171,6 +162,12 @@ namespace Photino.Blazor
         // synchronously runs the callback
         public override void Send(SendOrPostCallback d, object state)
         {
+            if (Current is PhotinoSynchronizationContext current && current._state == _state)
+            {
+                d(state);
+                return;
+            }
+
             Task antecedent;
             var completion = new TaskCompletionSource<object>();
 
@@ -242,7 +239,7 @@ namespace Photino.Blazor
                 ExecutionContext = executionContext,
                 Callback = d,
                 State = state,
-            }, CancellationToken.None, flags, TaskScheduler.Current);
+            }, CancellationToken.None, flags, TaskScheduler.Default);
         }
 
         private void ExecuteSynchronously(
@@ -252,7 +249,7 @@ namespace Photino.Blazor
         {
             // Anything run on the sync context should actually be dispatched as far as Photino
             // is concerned, so that it's safe to interact with the native window/WebView.
-            _invokeMethodInfo.Invoke(_window, new Action[] { () =>
+            _window.Invoke(() =>
             {
                 var original = Current;
                 try
@@ -268,7 +265,7 @@ namespace Photino.Blazor
 
                     completion?.SetResult(null);
                 }
-            }});
+            });
         }
 
         private void ExecuteBackground(WorkItem item)

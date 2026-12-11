@@ -1,7 +1,6 @@
 ﻿using System.IO;
 using System.Net;
 using System.Net.Http;
-using System.Net.Http.Headers;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -29,12 +28,26 @@ namespace Photino.Blazor
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            Stream content = app.HandleWebRequest(null, null, request.RequestUri.AbsoluteUri, out string contentType);
-            if(content != null)
+            cancellationToken.ThrowIfCancellationRequested();
+            if ((request.Method == HttpMethod.Get || request.Method == HttpMethod.Head)
+                && app.WindowManager.TryGetWebResource(request.RequestUri.AbsoluteUri,
+                    out var statusCode, out var content, out var headers))
             {
-                var response = new HttpResponseMessage(HttpStatusCode.OK);
-                response.Content = new StreamContent(content);
-                response.Content.Headers.ContentType = new MediaTypeHeaderValue(contentType);
+                if (request.Method == HttpMethod.Head)
+                {
+                    content?.Dispose();
+                    content = null;
+                }
+                var response = new HttpResponseMessage((HttpStatusCode)statusCode)
+                {
+                    RequestMessage = request,
+                    Content = new StreamContent(content ?? Stream.Null)
+                };
+                foreach (var header in headers)
+                {
+                    if (!response.Headers.TryAddWithoutValidation(header.Key, header.Value))
+                        response.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                }
                 return response;
             }
 

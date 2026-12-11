@@ -47,11 +47,10 @@ namespace Photino.Blazor
 
         public void Run()
         {
-            if (string.IsNullOrWhiteSpace(MainWindow.StartUrl))
-                MainWindow.StartUrl = "/";
-
-            WindowManager.Navigate(MainWindow.StartUrl);
-            MainWindow.WaitForClose();
+            PhotinoWebViewManager.RequireMessageSourceSupport();
+            WindowManager.Navigate(string.IsNullOrWhiteSpace(MainWindow.StartUrl) ? "/" : MainWindow.StartUrl);
+            try { MainWindow.WaitForClose(); }
+            finally { WindowManager.CompleteMessages(); }
         }
 
         public Stream HandleWebRequest(object sender, string scheme, string url, out string contentType)
