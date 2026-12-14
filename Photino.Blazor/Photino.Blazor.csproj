@@ -49,7 +49,7 @@
 
 	<ItemGroup>
 		<PackageReference Include="Photino.NET" Version="$(PhotinoNetVersion)" />
-		<PackageReference Include="Photino.Native" Version="$(PhotinoNativeVersion)" />
+		<PackageReference Include="Photino.Native" Version="$(PhotinoNativeVersion)" Condition="'$(UseTransitivePhotinoNative)' != 'true'" />
 	</ItemGroup>
 
 </Project>

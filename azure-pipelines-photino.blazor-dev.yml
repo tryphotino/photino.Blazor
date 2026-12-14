@@ -39,13 +39,35 @@ jobs:
           - task: NuGetAuthenticate@1
             displayName: "NuGet Authenticate"
 
-          - script: dotnet test Photino.Blazor.Tests/Photino.Blazor.Tests.csproj -c $(buildConfiguration)
+          - pwsh: |
+                $index = Invoke-RestMethod -Uri $env:FEED_INDEX -Authentication Bearer -Token (ConvertTo-SecureString $env:FEED_TOKEN -AsPlainText -Force)
+                $flat = ($index.resources | Where-Object { $_.'@type' -eq 'PackageBaseAddress/3.0.0' } | Select-Object -First 1).'@id'
+                if (!$flat) { throw 'Package feed has no NuGet flat-container endpoint.' }
+                $uri = $flat.TrimEnd('/') + '/photino.net/index.json'
+                $pattern = '^' + [regex]::Escape('$(versionprefix)-dev.') + '[0-9]+$'
+                $deadline = (Get-Date).AddMinutes(30)
+                do {
+                    $response = Invoke-RestMethod -Uri $uri -Authentication Bearer -Token (ConvertTo-SecureString $env:FEED_TOKEN -AsPlainText -Force) -SkipHttpErrorCheck -StatusCodeVariable status
+                    if ($status -ne 200 -and $status -ne 404) { throw "Package feed returned HTTP $status for photino.net." }
+                    $version = $response.versions | Where-Object { $_ -match $pattern } | Sort-Object { [long]($_.Split('.')[-1]) } -Descending | Select-Object -First 1
+                    if ($version) { break }
+                    if ((Get-Date) -ge $deadline) { throw 'Timed out waiting for photino.net $(versionprefix)-dev.* in PhotinoPackages.' }
+                    Start-Sleep -Seconds 30
+                } while ($true)
+                Write-Host "Using photino.net $version"
+                Write-Host "##vso[task.setvariable variable=upstreamVersion]$version"
+            displayName: Resolve development build of photino.net
+            env:
+                FEED_INDEX: https://pkgs.dev.azure.com/tryphotino/Photino.Native/_packaging/PhotinoPackages/nuget/v3/index.json
+                FEED_TOKEN: $(System.AccessToken)
+
+          - script: dotnet test Photino.Blazor.Tests/Photino.Blazor.Tests.csproj -c $(buildConfiguration) -p:PhotinoNetVersion=$(upstreamVersion) -p:UseTransitivePhotinoNative=true
             displayName: Run managed regression tests
 
           - task: CmdLine@2
             displayName: "Build and Create NuGet package"
             inputs:
-                script: "dotnet pack Photino.Blazor/Photino.Blazor.csproj -c $(buildConfiguration) --include-symbols /p:Version=$(versionprefix)-dev-$(Build.BuildNumber) /p:PackageVersion=$(versionprefix)-dev-$(Build.BuildNumber)"
+                script: "dotnet pack Photino.Blazor/Photino.Blazor.csproj -c $(buildConfiguration) -p:PhotinoNetVersion=$(upstreamVersion) -p:UseTransitivePhotinoNative=true --include-symbols /p:Version=$(versionprefix)-dev.$(Build.BuildId) /p:PackageVersion=$(versionprefix)-dev.$(Build.BuildId)"
 
           #Publish NuGet package to Artifacts
           - task: NuGetCommand@2
@@ -54,5 +76,5 @@ jobs:
                 command: push
                 feedsToUse: "select"
                 publishVstsFeed: "Photino.Native/PhotinoPackages"
-                packagesToPush: "Photino.Blazor/bin/$(buildConfiguration)/*.nupkg"
+                packagesToPush: "Photino.Blazor/bin/$(buildConfiguration)/*.nupkg;!**/*.symbols.nupkg"
                 allowPackageConflicts: true
