@@ -20,7 +20,8 @@ public class LocalHttpTests
     [DataRow(null, false)]
     public void OnlyTheConfiguredOriginCanDispatch(string source, bool allowed)
     {
-        Assert.AreEqual(allowed, PhotinoWebViewManager.IsApplicationOrigin(new Uri("http://localhost/"), source));
+        Uri.TryCreate(source, UriKind.Absolute, out var uri);
+        Assert.AreEqual(allowed, PhotinoWebViewManager.IsApplicationOrigin(new Uri("http://localhost/"), uri));
     }
 
     [TestMethod]

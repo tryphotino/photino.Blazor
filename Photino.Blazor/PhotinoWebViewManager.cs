@@ -24,7 +24,7 @@ namespace Photino.Blazor
         private readonly Uri _appBaseUri;
         private ulong _document;
         private readonly Task _messagePump;
-        private readonly EventHandler<string> _messageHandler;
+        private readonly EventHandler<PhotinoWebMessageReceivedEventArgs> _messageHandler;
 
         // On Windows, we can't use a custom scheme to host the initial HTML,
         // because webview2 won't let you do top-level navigation to such a URL.
@@ -46,23 +46,22 @@ namespace Photino.Blazor
 
             _messageHandler = (_, message) =>
             {
-                var source = Marshal.PtrToStringUTF8(Photino_GetCurrentWebMessageSource_v1());
-                if (IsApplicationOrigin(_appBaseUri, source))
+                if (IsApplicationOrigin(_appBaseUri, message.Origin))
                 {
                     if (OperatingSystem.IsWindows())
                         Volatile.Write(ref _document, Photino_GetDocumentId_win32_v1(_window.WindowHandle));
-                    MessageReceived(_appBaseUri, message);
+                    MessageReceived(_appBaseUri, message.Message);
                 }
             };
 
             //Create channel and start reader
             _channel = Channel.CreateUnbounded<(ulong Document, string Message)>(new UnboundedChannelOptions() { SingleReader = true, SingleWriter = false, AllowSynchronousContinuations = false });
             _messagePump = Task.Run(PumpMessagesAsync);
-            _window.WebMessageReceived += _messageHandler;
+            _window.WebMessageReceivedWithOrigin += _messageHandler;
         }
 
-        internal static bool IsApplicationOrigin(Uri appBase, string source) =>
-            Uri.TryCreate(source, UriKind.Absolute, out var uri)
+        internal static bool IsApplicationOrigin(Uri appBase, Uri uri) =>
+            uri != null && uri.IsAbsoluteUri
             && uri.Host.Length > 0 && uri.Scheme == appBase.Scheme
             && uri.IdnHost == appBase.IdnHost && uri.Port == appBase.Port;
 
@@ -152,7 +151,7 @@ namespace Photino.Blazor
 
         internal void CompleteMessages()
         {
-            _window.WebMessageReceived -= _messageHandler;
+            _window.WebMessageReceivedWithOrigin -= _messageHandler;
             _channel.Writer.TryComplete();
         }
 
