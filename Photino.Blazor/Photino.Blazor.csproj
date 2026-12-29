@@ -11,8 +11,8 @@
 		<PackageProjectUrl>https://github.com/tryphotino/photino.Blazor</PackageProjectUrl>
 		<RepositoryUrl>https://github.com/tryphotino/photino.Blazor</RepositoryUrl>
 		<TargetFrameworks>net8.0;net9.0;net10.0;net11.0</TargetFrameworks>
-		<PhotinoNetVersion Condition="'$(PhotinoNetVersion)' == ''">5.0.0-alpha.2</PhotinoNetVersion>
-		<PhotinoNativeVersion Condition="'$(PhotinoNativeVersion)' == ''">5.0.0-alpha</PhotinoNativeVersion>
+		<PhotinoNetVersion Condition="'$(PhotinoNetVersion)' == ''">5.0.0-alpha.3</PhotinoNetVersion>
+		<PhotinoNativeVersion Condition="'$(PhotinoNativeVersion)' == ''">5.0.0-alpha.3</PhotinoNativeVersion>
 		<Title>Photino.blazor</Title>
 		<PackageIcon>photino.png</PackageIcon>
 		<OutputType>Library</OutputType>
